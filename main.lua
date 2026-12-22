@@ -144,7 +144,7 @@ end
 -- Runs in yazi's sync context: this is the only place where cx is safe to
 -- read.  We return plain data plus rule ids (ids are small userdata values;
 -- returning them from ya.sync() works in yazi 26.9).
-local collect = ya.sync(function()
+local collect = ya.sync(function(self)
 	local files = selected_files()
 	if #files == 0 then
 		return { error = "No file selected" }
@@ -221,8 +221,10 @@ local collect = ya.sync(function()
 				return { error = "No open rule matches " .. path }
 			end
 
+			-- While a menu is open the rule is sorted: take the saved original,
+			-- its cleanup may run before install() does.
 			local use = {}
-			for _, name in ipairs(rule.use) do
+			for _, name in ipairs((self.orig and self.orig[tostring(rule.id)]) or rule.use) do
 				use[#use + 1] = name
 			end
 

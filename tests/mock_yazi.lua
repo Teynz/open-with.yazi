@@ -131,4 +131,23 @@ local e = LIST(); e.order = { "reveal" }; replies = { e }; plugin.entry(nil, { a
 check(table.concat(rules[1].use, ",") == "edit,reveal" and next(opener) == nil, "doppelter Aufruf: Regel sauber")
 check(st.snapshot:find("^reveal,openwith_org.kde.okular.desktop,edit,") ~= nil, "doppelter Aufruf: Sortierung " .. st.snapshot)
 
+-- 11) Cleanup von Lauf 1 faellt in den Helfer-Aufruf von Lauf 2
+local real_cmd, pending = Command, nil
+ya.sleep = function() coroutine.yield() end
+local function start()
+  local co = coroutine.create(function()
+    local f = LIST(); f.order = { "reveal" }; replies[#replies + 1] = f; plugin.entry(nil, { args = {} })
+  end)
+  assert(coroutine.resume(co))
+  return co
+end
+replies = {}
+local first = start()
+local orig_output = C.output
+C.output = function(self) assert(coroutine.resume(first)); C.output = orig_output; return orig_output(self) end
+local second = start()
+assert(coroutine.resume(second))
+check(coroutine.status(first) == "dead" and table.concat(rules[1].use, ",") == "edit,reveal",
+  "Cleanup waehrend Lauf 2: Regel " .. table.concat(rules[1].use, ","))
+
 print(ok and "GESAMT OK" or "GESAMT FEHLER")
