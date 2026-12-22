@@ -36,8 +36,8 @@ local LIST = function() return { mimes = { "application/pdf" }, ext = "pdf", con
 ya.sleep = function() st.snapshot = table.concat(rules[1].use, ",") end
 replies = { LIST() }
 plugin.entry(nil, { args = {} })
-check(st.snapshot == "edit,reveal,openwith_-custom-1,openwith_-custom-2,openwith_org.kde.okular.desktop,openwith_-add,openwith_-remove,openwith_-edit",
-  "Reihenfolge: Regel, custom, System (ohne Duplikat/unsichere ID), Add, Remove, Edit\n     " .. tostring(st.snapshot))
+check(st.snapshot == "openwith_org.kde.okular.desktop,edit,reveal,openwith_-custom-1,openwith_-custom-2,openwith_-add,openwith_-remove,openwith_-edit",
+  "Reihenfolge: Standard, Regel, custom, System (ohne Duplikat/unsichere ID), Add, Remove, Edit\n     " .. tostring(st.snapshot))
 check(emitted[1] == "open", "nativer Picker geoeffnet")
 check(table.concat(rules[1].use, ",") == "edit,reveal" and next(opener) == nil, "Cleanup: Regel + Opener wieder sauber")
 check(table.concat(calls[1], " ") == "python3 /cfg/plugins/open-with.yazi/assets/open-with-gio --list --config=/cfg/open-with.toml -- /h/a b.pdf", "Helfer-Aufruf list")
@@ -111,4 +111,24 @@ run("remove", { 5, 2 }, nil, { LIST() })
 check(#calls == 1, "remove: unsichere ID wird nicht angefasst")
 run("remove", {}, nil, { LIST() })
 check(#calls == 1, "remove: Esc bricht ab")
+-- 9) freie Reihenfolge per `order`, Regel wird exakt wiederhergestellt
+ya.sleep = function() st.snapshot = table.concat(rules[1].use, ",") end
+local d = LIST(); d.order = { "MPV AUDIO", "reveal", "gimp.desktop", "nix", "apps" }
+run("open", {}, nil, { d }); d.order = nil
+calls = {}; d = LIST(); d.order = { "MPV AUDIO", "reveal", "gimp.desktop", "nix", "apps" }
+replies = { d }; plugin.entry(nil, { args = {} })
+check(st.snapshot == "openwith_-custom-2,reveal,openwith_-custom-1,openwith_org.kde.okular.desktop,edit,openwith_-add,openwith_-remove,openwith_-edit",
+  "order: Name, yazi-Opener, Desktop-ID, Gruppe, Rest\n     " .. tostring(st.snapshot))
+check(table.concat(rules[1].use, ",") == "edit,reveal", "order: Regel wiederhergestellt")
+
+-- 10) zweiter Aufruf vor dem Cleanup darf die sortierte Regel nicht festschreiben
+local real = ya.sync
+ya.sleep = function()
+  ya.sleep = function() st.snapshot = table.concat(rules[1].use, ",") end
+  local e = LIST(); e.order = { "reveal" }; replies = { e }; plugin.entry(nil, { args = {} })
+end
+local e = LIST(); e.order = { "reveal" }; replies = { e }; plugin.entry(nil, { args = {} })
+check(table.concat(rules[1].use, ",") == "edit,reveal" and next(opener) == nil, "doppelter Aufruf: Regel sauber")
+check(st.snapshot:find("^reveal,openwith_org.kde.okular.desktop,edit,") ~= nil, "doppelter Aufruf: Sortierung " .. st.snapshot)
+
 print(ok and "GESAMT OK" or "GESAMT FEHLER")

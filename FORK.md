@@ -58,7 +58,11 @@ Das `Alt+O`-Menü endet mit zwei Einträgen:
 - **`[~] Edit openers`**: öffnet `~/.config/yazi/open-with.toml` in
   `$VISUAL`/`$EDITOR`. Reihenfolge im Menü = Reihenfolge in der Datei.
 
-Menü-Reihenfolge: Opener der Yazi-Regel, eigene Opener, System-Apps, Add/Edit.
+Menü-Reihenfolge: xdg-Standard-App (Vorauswahl), Opener der Yazi-Regel, eigene
+Opener, System-Apps, Add/Remove/Edit. Mit `order = [...]` in `open-with.toml`
+(vor dem ersten `[[...]]`-Block) frei sortierbar: `default`, `yazi`, `custom`,
+`apps` oder ein einzelner Name bzw. eine Desktop-ID; Add/Remove/Edit bleiben am
+Ende. Nach der Auswahl wird die Reihenfolge der Yazi-Regel wiederhergestellt.
 `O`, `Enter` und `yazi.toml` bleiben unverändert. `~/.config/mimeapps.list`
 wird nur bei den ausdrücklichen `x`-Aktionen geändert, über GIO. Dabei bleibt
 die bisherige Standard-App erhalten: GIO allein würde eine neu hinzugefügte

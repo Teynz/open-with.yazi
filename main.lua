@@ -322,9 +322,42 @@ end
 -- Temporary openers
 -- ---------------------------------------------------------------------------
 
+-- Menu order: tokens of `order` (open-with.toml) first, everything they do not
+-- name follows in this order, so the XDG default app is the default entry.
+local ORDER = { "default", "yazi", "custom", "apps" }
+
+-- entries: { { name = opener, group = ..., default = bool, keys = {...} } }
+local function arrange(entries, order)
+	local use, placed = {}, {}
+	local function take(token, groups_only)
+		local low = token:lower()
+		for _, e in ipairs(entries) do
+			if not placed[e] then
+				local hit = (token == "default" and e.default) or e.group == token
+				if not groups_only then
+					for _, k in ipairs(e.keys) do
+						hit = hit or tostring(k):lower() == low
+					end
+				end
+				if hit then
+					placed[e] = true
+					use[#use + 1] = e.name
+				end
+			end
+		end
+	end
+	for _, token in ipairs(order or {}) do
+		take(tostring(token), false)
+	end
+	for _, group in ipairs(ORDER) do
+		take(group, true)
+	end
+	return use
+end
+
 -- Removes every temporary opener and strips its name from all open rules.
 -- Must run in the sync context.
-local function purge()
+local function purge(self)
 	local old = {}
 	for name in pairs(rt.opener) do
 		if name:match("^" .. PREFIX) then
@@ -335,9 +368,12 @@ local function purge()
 		rt.opener[name] = nil
 	end
 
+	local saved = self.orig or {}
+	self.orig = nil
 	for _, rule in pairs(rt.open.rules:match()) do
 		local use = strip_temp(rule.use)
 		if #use ~= #rule.use and #use > 0 then
+			use = saved[tostring(rule.id)] or use
 			rt.open.rules:update({ id = rule.id }, { use = use })
 		end
 	end
@@ -350,24 +386,32 @@ local cleanup = ya.sync(function(self, gen)
 	if self.gen ~= gen then
 		return 0
 	end
-	local n = purge()
+	local n = purge(self)
 	dbg("cleanup gen=" .. tostring(gen) .. " removed=" .. tostring(n))
 	return n
 end)
 
--- Runs in the sync context.  Registers, in menu order:
---   custom openers (config file) -> system apps (GIO) -> Add / Remove / Edit
--- and appends them to the rules matched in collect().  The rule's own
--- openers stay first, so plain Enter/`O` behaviour is never changed.
+-- Runs in the sync context.  Registers the custom openers (config file) and
+-- system apps (GIO), sorts them together with the matched rule's own openers
+-- (see arrange) and appends Add / Remove / Edit.  cleanup() restores the
+-- rules, so plain Enter/`O` behaviour is never changed.
 local install = ya.sync(function(self, state, data, cfg)
-	dbg("removed old=" .. tostring(purge()))
+	-- state.files may still carry the order of a not yet cleaned up run.
+	local saved = self.orig or {}
+	dbg("removed old=" .. tostring(purge(self)))
 	self.gen = (self.gen or 0) + 1
 
 	local bin = helper_path()
-	local names, taken = {}, {}
-	local function register(key, rule)
+	local temps, taken = {}, {}
+	local function register(key, rule, group, keys, default)
 		rt.opener[key] = { rule }
-		names[#names + 1] = key
+		temps[#temps + 1] = { name = key, group = group, keys = keys or {}, default = default }
+	end
+	local default_id
+	for _, app in ipairs(data.apps or {}) do
+		if app.default then
+			default_id = tostring(app.id)
+		end
 	end
 	-- GIO does the actual launch, so Terminal=true, flatpak apps and field
 	-- codes are handled correctly.
@@ -381,7 +425,8 @@ local install = ya.sync(function(self, state, data, cfg)
 			local id = tostring(c.app)
 			if safe_id(id) then
 				taken[id] = true
-				register(key, { run = launch_cmd(id), desc = label(c.name), orphan = true })
+				register(key, { run = launch_cmd(id), desc = label(c.name), orphan = true },
+					"custom", { c.name, id }, id == default_id)
 			end
 		elseif c.run and tostring(c.run) ~= "" then
 			register(key, {
@@ -389,7 +434,7 @@ local install = ya.sync(function(self, state, data, cfg)
 				desc = label(c.name),
 				block = c.block == true,
 				orphan = c.orphan == true,
-			})
+			}, "custom", { c.name })
 		end
 	end
 
@@ -400,19 +445,25 @@ local install = ya.sync(function(self, state, data, cfg)
 			if app.default then
 				desc = "* " .. desc
 			end
-			register(PREFIX .. id:gsub("[^%w_%-%.]", "_"), { run = launch_cmd(id), desc = desc, orphan = true })
+			register(PREFIX .. id:gsub("[^%w_%-%.]", "_"), { run = launch_cmd(id), desc = desc, orphan = true },
+				"apps", { app.name, id }, app.default)
 		end
 	end
 
-	register(PREFIX .. "-add", {
+	local actions = {}
+	local function action(key, rule)
+		rt.opener[key] = { rule }
+		actions[#actions + 1] = key
+	end
+	action(PREFIX .. "-add", {
 		run = "ya emit plugin " .. PLUGIN .. " add",
 		desc = "[+] Add opener",
 	})
-	register(PREFIX .. "-remove", {
+	action(PREFIX .. "-remove", {
 		run = "ya emit plugin " .. PLUGIN .. " remove",
 		desc = "[-] Remove opener",
 	})
-	register(PREFIX .. "-edit", {
+	action(PREFIX .. "-edit", {
 		run = string.format("%s %s --edit --config=%s", ya.quote(PYTHON), ya.quote(bin), ya.quote(cfg)),
 		desc = "[~] Edit openers",
 		block = true,
@@ -420,19 +471,29 @@ local install = ya.sync(function(self, state, data, cfg)
 
 	-- Files sharing a rule are updated only once.
 	local done = {}
+	self.orig = {}
 	for _, file in ipairs(state.files) do
 		local key = tostring(file.rule_id)
 		if not done[key] then
 			done[key] = true
-			local use = strip_temp(file.use)
-			for _, name in ipairs(names) do
+			local base = saved[key] or strip_temp(file.use)
+			self.orig[key] = base
+			local entries = {}
+			for _, name in ipairs(base) do
+				entries[#entries + 1] = { name = name, group = "yazi", keys = { name } }
+			end
+			for _, e in ipairs(temps) do
+				entries[#entries + 1] = e
+			end
+			local use = arrange(entries, data.order)
+			for _, name in ipairs(actions) do
 				use[#use + 1] = name
 			end
 			rt.open.rules:update({ id = file.rule_id }, { use = use })
 		end
 	end
 
-	dbg("installed names=" .. tostring(#names))
+	dbg("installed names=" .. tostring(#temps + #actions))
 	return self.gen
 end)
 

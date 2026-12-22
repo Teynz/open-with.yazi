@@ -263,7 +263,17 @@ def launch(app_id: str, paths: list[str]) -> None:
 
 CONFIG_TEMPLATE = """\
 # open-with.yazi - eigene Opener, erscheinen nur im Alt+O-Menue.
-# Reihenfolge im Menue = Reihenfolge in dieser Datei.
+#
+# Reihenfolge im Menue (erster Eintrag = Vorauswahl). `order` muss VOR dem
+# ersten [[...]]-Block stehen. Ohne `order`: xdg-Standard-App, Opener aus
+# yazi.toml, eigene Opener (in Dateireihenfolge), uebrige System-Apps.
+#
+# order = ["default", "nvim", "Mein GIMP", "custom", "yazi", "apps"]
+#
+# Eintraege: "default" (xdg-Standard), "yazi"/"custom"/"apps" (ganze Gruppe)
+# oder ein einzelner Opener: Name aus yazi.toml, eigener Name, App-Name oder
+# Desktop-ID. Nicht genannte folgen in der Standard-Reihenfolge.
+# [+] [-] [~] stehen immer am Ende.
 #
 # [[opener]]
 # name   = "Okular"                  # Anzeigename
@@ -698,18 +708,36 @@ def need(value, message: str):
     return value
 
 
+def load_order(path: str | None) -> tuple[list[str], list[str]]:
+    """Return (order, errors) for the top-level `order` list (menu order)."""
+    try:
+        text = read_text(path) if path else None
+        if text is None:
+            return [], []
+        import tomllib
+
+        order = tomllib.loads(text).get("order", [])
+    except (ImportError, ValueError):
+        return [], []  # load_config() already reports these
+    if not isinstance(order, list) or not all(isinstance(t, str) for t in order):
+        return [], [f'{os.path.basename(path)}: `order` muss eine Liste von Texten sein']
+    return order, []
+
+
 def do_list(args: argparse.Namespace) -> dict:
     paths = need([p for p in args.paths if p], "no files given")
     load_gio()
     path_mimes = [content_type(path) for path in paths]
     mimes, apps = discover(path_mimes)
     entries, errors, hides = load_config(args.config)
+    order, order_errors = load_order(args.config)
     return {
         "mimes": mimes,
         "apps": visible_apps(apps, hides, paths, path_mimes),
         "custom": custom_for(entries, paths, path_mimes),
         "ext": extension_of(paths[0]),
-        "config_errors": errors,
+        "config_errors": errors + order_errors,
+        "order": order,
     }
 
 
